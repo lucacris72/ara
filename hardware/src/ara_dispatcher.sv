@@ -1514,6 +1514,9 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
                     endcase
 
                     ara_req.use_vd     = 1'b0;
+                    // rs1 selects the unary sub-op in this encoding. It is not a
+                    // vector source register for VMV.X.S, VCPOP, or VFIRST.
+                    ara_req.use_vs1    = 1'b0;
                     ara_req.vstart     = '0;
                     skip_lmul_checks     = 1'b1;
                     ignore_zero_vl_check = 1'b1;
@@ -1531,6 +1534,10 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
                       end
                       default:;
                     endcase
+
+                    // vmv.x.s is unmasked-only. Keep vm for vcpop.m/vfirst.m.
+                    if (insn.varith_type.rs1 == 5'b00000)
+                      ara_req.vm = 1'b1;
 
                     // Wait until the back-end answers to acknowledge those instructions
                     if ( ara_resp_valid ) begin
@@ -2214,6 +2221,8 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
 
                       ara_req.op         = ara_pkg::VFMVFS;
                       ara_req.use_vd     = 1'b0;
+                      ara_req.use_vs1    = 1'b0;
+                      ara_req.vm         = 1'b1;
                       ara_req.vl         = 1;
                       ara_req.vstart     = '0;
                       skip_lmul_checks     = 1'b1;

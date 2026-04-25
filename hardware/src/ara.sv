@@ -53,6 +53,8 @@ module ara import ara_pkg::*; #(
     input  logic              scan_enable_i,
     input  logic              scan_data_i,
     output logic              scan_data_o,
+    // Idle signal for external stall control (e.g. Snitch wrapper)
+    output logic              ara_idle_o,
 
     // Interface with Ariane
     input  cva6_to_acc_t      acc_req_i,
@@ -184,6 +186,7 @@ module ara import ara_pkg::*; #(
   ara_resp_t                    ara_resp;
   logic                         ara_resp_valid;
   logic                         ara_idle;
+  assign ara_idle_o = ara_idle;
   // Interface with the VSTU
   logic                         core_st_pending;
   logic                         load_complete;
