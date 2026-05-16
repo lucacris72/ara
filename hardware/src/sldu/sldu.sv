@@ -51,6 +51,10 @@ module sldu import ara_pkg::*; import rvv_pkg::*; #(
 
   import cf_math_pkg::idx_width;
 
+  function automatic int unsigned byte_lane(input int unsigned out_byte);
+    return (NrLanes == 1) ? 0 : out_byte[3 +: idx_width(NrLanes)];
+  endfunction
+
   ////////////////////////////////
   //  Vector instruction queue  //
   ////////////////////////////////
@@ -642,7 +646,7 @@ module sldu import ara_pkg::*; import rvv_pkg::*; #(
               // Copy the scalar operand to the last word
               automatic int out_seq_byte = issue_cnt_q;
               automatic int out_byte = shuffle_index(out_seq_byte, NrLanes, vinsn_issue_q.vtype.vsew);
-              automatic int tgt_lane = out_byte[3 +: $clog2(NrLanes)];
+              automatic int tgt_lane = byte_lane(out_byte);
               automatic int tgt_lane_offset = out_byte[2:0];
 
               unique case (vinsn_issue_q.vtype.vsew)

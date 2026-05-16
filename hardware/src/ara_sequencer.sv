@@ -113,7 +113,11 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
   // to lane 0. If lane 0 finishes before the other lanes, the counter
   // is not reflecting the real lane situations anymore.
   for (genvar i = 0; i < NrVInsn; i++) begin : gen_stall_lane_desynch
-    assign stall_lanes_desynch_vec[i] = ~pe_vinsn_running_q[0][i] & |pe_vinsn_running_q_trns[i][NrLanes-1:1];
+    if (NrLanes > 1) begin : gen_multi_lane_desynch
+      assign stall_lanes_desynch_vec[i] = ~pe_vinsn_running_q[0][i] & |pe_vinsn_running_q_trns[i][NrLanes-1:1];
+    end else begin : gen_single_lane_desynch
+      assign stall_lanes_desynch_vec[i] = 1'b0;
+    end
   end
   assign stall_lanes_desynch = |stall_lanes_desynch_vec;
 
@@ -158,11 +162,23 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
   // Therefore, we calculate here the start and end lanes, i.e., the lanes
   // that respectively will provide the first and last true element of
   // the computation.
-  logic [$clog2(NrLanes)-1:0] start_lane, end_lane;
+  logic [idx_width(NrLanes)-1:0] start_lane, end_lane;
   // Buffers to simplify the code reading
   logic [$clog2(8*NrLanes)-1:0] buf8;
   logic [$clog2(4*NrLanes)-1:0] buf16;
   logic [$clog2(2*NrLanes)-1:0] buf32;
+
+  function automatic logic [idx_width(NrLanes)-1:0] lane_idx(input vlen_t value);
+    return (NrLanes == 1) ? '0 : value[idx_width(NrLanes)-1:0];
+  endfunction
+
+  function automatic logic [idx_width(NrLanes)-1:0] lane_idx_dec(input vlen_t value);
+    return (NrLanes == 1) ? '0 : lane_idx(value) - 1;
+  endfunction
+
+  function automatic logic [idx_width(NrLanes)-1:0] last_lane();
+    return (NrLanes == 1) ? '0 : '1;
+  endfunction
 
   always_comb begin
     // start_lane and end_lane has default values in the unique case statement already
@@ -187,35 +203,35 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
     unique case (pe_req_d.vtype.vsew)
       EW8: begin
         start_lane = &pe_req_d.vstart[$clog2(8*NrLanes)-1:$clog2(NrLanes)]
-                   ? pe_req_d.vstart[$clog2(NrLanes)-1:0]
+                   ? lane_idx(pe_req_d.vstart)
                    : '0;
         buf8       = pe_req_d.vl[$clog2(8*NrLanes)-1:0] - 1;
         end_lane   = !(|buf8[$clog2(8*NrLanes)-1:$clog2(NrLanes)])
-                   ? pe_req_d.vl[$clog2(NrLanes)-1:0] - 1
-                   : '1;
+                   ? lane_idx_dec(pe_req_d.vl)
+                   : last_lane();
       end
       EW16: begin
         start_lane = &pe_req_d.vstart[$clog2(4*NrLanes)-1:$clog2(NrLanes)]
-                   ? pe_req_d.vstart[$clog2(NrLanes)-1:0]
+                   ? lane_idx(pe_req_d.vstart)
                    : '0;
         buf16      = pe_req_d.vl[$clog2(4*NrLanes)-1:0] - 1;
         end_lane   = !(|buf16[$clog2(4*NrLanes)-1:$clog2(NrLanes)])
-                   ? pe_req_d.vl[$clog2(NrLanes)-1:0] - 1
-                   : '1;
+                   ? lane_idx_dec(pe_req_d.vl)
+                   : last_lane();
       end
       EW32: begin
         start_lane = &pe_req_d.vstart[$clog2(2*NrLanes)-1:$clog2(NrLanes)]
-                   ? pe_req_d.vstart[$clog2(NrLanes)-1:0]
+                   ? lane_idx(pe_req_d.vstart)
                    : '0;
         buf32      = pe_req_d.vl[$clog2(2*NrLanes)-1:0] - 1;
         end_lane   = !(|buf32[$clog2(2*NrLanes)-1:$clog2(NrLanes)])
-                   ? pe_req_d.vl[$clog2(NrLanes)-1:0] - 1
-                   : '1;
+                   ? lane_idx_dec(pe_req_d.vl)
+                   : last_lane();
       end
       // EW64, default
       default: begin
-        start_lane = pe_req_d.vstart[$clog2(NrLanes)-1:0];
-        end_lane   = pe_req_d.vl[$clog2(NrLanes)-1:0] - 1;
+        start_lane = lane_idx(pe_req_d.vstart);
+        end_lane   = lane_idx_dec(pe_req_d.vl);
       end
     endcase
   end

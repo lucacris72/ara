@@ -174,9 +174,9 @@ module masku import ara_pkg::*; import rvv_pkg::*; #(
   // Local Parameter VIOTA, VID
   //
   // How many output results are computed in parallel by VIOTA
-  localparam integer unsigned ViotaParallelism = NrLanes < 4 ? 2 : NrLanes/2;
+  localparam integer unsigned ViotaParallelism = NrLanes < 2 ? 1 : (NrLanes < 4 ? 2 : NrLanes/2);
   // Check if parameters are within range
-  if (ViotaParallelism > NrLanes || ViotaParallelism % 2 != 0) begin
+  if (ViotaParallelism > NrLanes || (ViotaParallelism & (ViotaParallelism - 1)) != 0) begin
     $fatal(1, "Parameter ViotaParallelism cannot be higher than NrLanes and should be a power of 2.");
   end
   // VLENMAX can be 64Ki elements at most - 16 bit per adder are enough
