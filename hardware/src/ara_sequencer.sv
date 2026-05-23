@@ -51,6 +51,7 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
     input  vlen_t                           addrgen_exception_vstart_i,
     input  logic                            addrgen_fof_exception_i,
     // Interface with the store unit
+    input  logic                            store_complete_i,
     input  logic                            lsu_current_burst_exception_i
   );
 
@@ -241,7 +242,7 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
   /////////////////
 
   // If the instruction requires an answer to Ariane, the sequencer needs to wait.
-  enum logic { IDLE, WAIT } state_d, state_q;
+  enum logic [1:0] { IDLE, WAIT, WAIT_STORE_COMPLETE } state_d, state_q;
 
   // For hazard detection, we need to know which vector instruction is reading/writing to each
   // vector register
@@ -284,9 +285,12 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
       [VMUL:VFCVTFF]:
         for (int i = 0; i < NrVFUs; i++)
           if (i == VFU_MFpu) target_vfus[i] = 1'b1;
-      [VMSEQ:VMXNOR]:
+      [VMSEQ:VIOTA], [VCPOP:VMXNOR]:
         for (int i = 0; i < NrVFUs; i++)
           if (i == VFU_Alu || i == VFU_MaskUnit) target_vfus[i] = 1'b1;
+      VID:
+        for (int i = 0; i < NrVFUs; i++)
+          if (i == VFU_MaskUnit) target_vfus[i] = 1'b1;
       [VRGATHER:VCOMPRESS]:
         for (int i = 0; i < NrVFUs; i++)
           if (i == VFU_Alu || i == VFU_MaskUnit) target_vfus[i] = 1'b1;
@@ -348,7 +352,6 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
   // it is at its maximum capacity (the instruction was already counted!)
   logic [NrVFUs-1:0] gold_ticket_d, gold_ticket_q;
   logic [NrVFUs-1:0] priority_pass;
-
   // Signal to know if there is a mask instruction being executed by the MASKU
   // that can use the MaskB operand queue. If there is a running MASKU instruction,
   // we cannot sample the scalar operand.
@@ -568,13 +571,30 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
         // 4) In the other cases, we need an ack from both addrgen and lanes, so keep up the req
 
         // Wait for the address translation
-        if ((is_load(pe_req_d.op) || is_store(pe_req_d.op)) && addrgen_ack_i) begin
+        if (is_load(pe_req_d.op) && addrgen_ack_i) begin
           state_d             = IDLE;
           ara_req_ready_o     = 1'b1;
           ara_resp_valid_o    = 1'b1;
           ara_resp_o.exception = addrgen_exception_i;
           ara_resp_o.exception_vstart = addrgen_exception_vstart_i;
           ara_resp_o.fof_exception = addrgen_fof_exception_i;
+        end
+
+        // Stores can outlive address generation. Keep the core stalled until
+        // the VSTU has consumed the operands and received the write response,
+        // otherwise a following vector instruction can race a previous VSE.
+        if (is_store(pe_req_d.op) && addrgen_ack_i) begin
+          pe_req_valid_d = 1'b0;
+          if (addrgen_exception_i.valid || store_complete_i) begin
+            state_d             = IDLE;
+            ara_req_ready_o     = 1'b1;
+            ara_resp_valid_o    = 1'b1;
+            ara_resp_o.exception = addrgen_exception_i;
+            ara_resp_o.exception_vstart = addrgen_exception_vstart_i;
+            ara_resp_o.fof_exception = addrgen_fof_exception_i;
+          end else begin
+            state_d = WAIT_STORE_COMPLETE;
+          end
         end
 
         // Wait for the scalar result
@@ -587,6 +607,18 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
           pe_scalar_resp_ready_o = pe_scalar_resp_valid_i & ~running_mask_insn_q;
         end
       end
+
+      WAIT_STORE_COMPLETE: begin
+        ara_req_ready_o = 1'b0;
+        pe_req_valid_d  = 1'b0;
+
+        if (store_complete_i) begin
+          state_d             = IDLE;
+          ara_req_ready_o     = 1'b1;
+          ara_resp_valid_o    = 1'b1;
+        end
+      end
+
     endcase
 
     // Update the global hazard table

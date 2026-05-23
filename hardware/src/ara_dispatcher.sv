@@ -188,6 +188,8 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
   logic [4:0] vs_buffer_d, vs_buffer_q;
   // Keep track of the registers to be reshuffled |vs1|vs2|vd|
   logic [2:0] reshuffle_req_d, reshuffle_req_q;
+  logic [2:0] reshuffle_req_raw;
+  logic segment_needs_reshuffle;
   // Segment memory operations end or ongoing?
   logic seg_mem_op_end, pending_seg_mem_op_d, pending_seg_mem_op_q;
   // Easily handle the riscv incoming instruction
@@ -282,7 +284,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
   // Segment-memory instruction sequencer
   // Decompose the segment memory operations into non-segment memory operations
   // This is a low-impact and low-performance implementation
-  logic is_segment_mem_op;
+  logic is_segment_mem_op, segment_seq_active;
   logic illegal_insn;
 
   // The handshake signals are just passed-through if the insn is non-segment
@@ -297,7 +299,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     .clk_i(clk_i),
     .rst_ni(rst_ni),
     .ara_idle_i(ara_idle_i),
-    .is_segment_mem_op_i(is_segment_mem_op),
+    .is_segment_mem_op_i(segment_seq_active),
     .illegal_insn_i(illegal_insn),
     .is_vload_i(is_vload),
     .seg_mem_op_end_o(seg_mem_op_end),
@@ -382,6 +384,8 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     lmul_vs1     = csr_vtype_q.vlmul;
 
     reshuffle_req_d     = reshuffle_req_q;
+    reshuffle_req_raw   = '0;
+    segment_needs_reshuffle = 1'b0;
     eew_old_buffer_d    = eew_old_buffer_q;
     eew_new_buffer_d    = eew_new_buffer_q;
     vs_buffer_d         = vs_buffer_q;
@@ -418,6 +422,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     in_lane_op      = 1'b0;
 
     is_segment_mem_op = 1'b0;
+    segment_seq_active = 1'b0;
 
     acc_resp_o       = '{
       trans_id      : acc_req_i.trans_id,
@@ -3041,18 +3046,12 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
 
             // Check for segment loads
             if (ara_req.nf != 3'b000 && insn.vmem_type.rs2 != 5'b01000) begin
-              if (pending_seg_mem_op_q) begin
-                // This is a segment load instruction
-                is_segment_mem_op = 1'b1;
-                // Remove pending segment mem op when over
-                if (seg_mem_op_end) pending_seg_mem_op_d = 1'b0;
-              end else begin
-                // Wait for idle not to mess with load/store_complete_i
-                // since the segment sequencer filters these signals
-                ara_req_valid = 1'b0;
-                pending_seg_mem_op_d = 1'b1;
-                state_d = WAIT_IDLE;
-              end
+              // This is a segment load instruction. The segment sequencer
+              // serializes the generated micro-ops and filters their
+              // completion pulses, so it does not need a global Ara-idle
+              // pre-wait that can deadlock on stale running bookkeeping.
+              is_segment_mem_op = 1'b1;
+              pending_seg_mem_op_d = !seg_mem_op_end;
               // Check that EMUL * NFIELDS <= 8
               if (!ara_req.emul[2]) begin
                 // emul >= 1
@@ -3285,18 +3284,12 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
 
             // Check for segment stores
             if (ara_req.nf != 3'b000 && insn.vmem_type.rs2 != 5'b01000) begin
-              if (pending_seg_mem_op_q) begin
-                // This is a segment store instruction
-                is_segment_mem_op = 1'b1;
-                // Remove pending segment mem op when over
-                if (seg_mem_op_end) pending_seg_mem_op_d = 1'b0;
-              end else begin
-                // Wait for idle not to mess with load/store_complete_i
-                // since the segment sequencer filters these signals
-                ara_req_valid = 1'b0;
-                pending_seg_mem_op_d = 1'b1;
-                state_d = WAIT_IDLE;
-              end
+              // This is a segment store instruction. The segment sequencer
+              // serializes the generated micro-ops and filters their
+              // completion pulses, so it does not need a global Ara-idle
+              // pre-wait that can deadlock on stale running bookkeeping.
+              is_segment_mem_op = 1'b1;
+              pending_seg_mem_op_d = !seg_mem_op_end;
               // Check that EMUL * NFIELDS <= 8
               if (!ara_req.emul[2]) begin
                 // emul >= 1
@@ -3633,9 +3626,10 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
         acc_resp_o.exception.tval  = instr;
       end
 
-      // Check if we need to reshuffle our vector registers involved in the operation
-      // This operation is costly when occurs, so avoid it if possible
-      if ( ara_req_valid && !acc_resp_o.exception.valid ) begin
+      // Check if we need to reshuffle our vector registers involved in the operation.
+      // Keep the raw check independent from ara_resp_valid: the segment sequencer can
+      // mask responses, and feeding that back into this decision creates timing loops.
+      begin : reshuffle_check
         automatic rvv_instruction_t insn = rvv_instruction_t'(instr.instr);
 
         // Is the instruction an in-lane one and could it be subject to reshuffling?
@@ -3647,35 +3641,42 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
         // During a vstore, if vstart > 0, reshuffle immediately not to complicate operand fetch stage
         // During a vstore with EMUL > 1, reshuffle immediately if the register group's EEW is not the
         // same for every reg.
-        reshuffle_req_d = {ara_req.use_vs1 && (ara_req.eew_vs1    != eew_q[ara_req.vs1]) && eew_valid_q[ara_req.vs1] && (in_lane_op || (is_vstore && ((csr_vstart_q != '0) || !is_same_eew))),
-                           ara_req.use_vs2 && (ara_req.eew_vs2    != eew_q[ara_req.vs2]) && eew_valid_q[ara_req.vs2] && in_lane_op,
-                           ara_req.use_vd  && (ara_req.vtype.vsew != eew_q[ara_req.vd ]) && eew_valid_q[ara_req.vd ] && !(csr_vstart_q == 0 && (csr_vl_q == ((VLENB << ara_req.emul[1:0]) >> ara_req.vtype.vsew)))};
+        reshuffle_req_raw = {ara_req.use_vs1 && (ara_req.eew_vs1    != eew_q[ara_req.vs1]) && eew_valid_q[ara_req.vs1] && (in_lane_op || (is_vstore && ((csr_vstart_q != '0) || !is_same_eew))),
+                             ara_req.use_vs2 && (ara_req.eew_vs2    != eew_q[ara_req.vs2]) && eew_valid_q[ara_req.vs2] && in_lane_op,
+                             ara_req.use_vd  && (ara_req.vtype.vsew != eew_q[ara_req.vd ]) && eew_valid_q[ara_req.vd ] && !(csr_vstart_q == 0 && (csr_vl_q == ((VLENB << ara_req.emul[1:0]) >> ara_req.vtype.vsew)))};
         // Mask out requests if they refer to the same register!
-        reshuffle_req_d &= {
+        reshuffle_req_raw &= {
           (insn.varith_type.rs1 != insn.varith_type.rs2) && (insn.varith_type.rs1 != insn.varith_type.rd),
           (insn.varith_type.rs2 != insn.varith_type.rd),
           1'b1};
 
-        // Prepare the information to reshuffle the vector registers during the next cycles
-        // Reshuffle in the following order: vd, v2, v1. The order is arbitrary.
-        unique casez (reshuffle_req_d)
-          3'b??1: begin
-            eew_old_buffer_d = eew_q[insn.vmem_type.rd];
-            eew_new_buffer_d = ara_req.vtype.vsew;
-            vs_buffer_d      = insn.varith_type.rd;
-          end
-          3'b?10: begin
-            eew_old_buffer_d = eew_q[insn.vmem_type.rs2];
-            eew_new_buffer_d = ara_req.eew_vs2;
-            vs_buffer_d      = insn.varith_type.rs2;
-          end
-          3'b100: begin
-            eew_old_buffer_d = is_vstore ? eew_q[insn.vmem_type.rd] : eew_q[insn.vmem_type.rs1];
-            eew_new_buffer_d = ara_req.eew_vs1;
-            vs_buffer_d      = is_vstore ? insn.vmem_type.rd : insn.varith_type.rs1;
-          end
-          default:;
-        endcase
+        segment_needs_reshuffle = |reshuffle_req_raw;
+
+        // This operation is costly when occurs, so avoid it if possible
+        if ( ara_req_valid && !acc_resp_o.exception.valid ) begin
+          reshuffle_req_d = reshuffle_req_raw;
+
+          // Prepare the information to reshuffle the vector registers during the next cycles
+          // Reshuffle in the following order: vd, v2, v1. The order is arbitrary.
+          unique casez (reshuffle_req_raw)
+            3'b??1: begin
+              eew_old_buffer_d = eew_q[insn.vmem_type.rd];
+              eew_new_buffer_d = ara_req.vtype.vsew;
+              vs_buffer_d      = insn.varith_type.rd;
+            end
+            3'b?10: begin
+              eew_old_buffer_d = eew_q[insn.vmem_type.rs2];
+              eew_new_buffer_d = ara_req.eew_vs2;
+              vs_buffer_d      = insn.varith_type.rs2;
+            end
+            3'b100: begin
+              eew_old_buffer_d = is_vstore ? eew_q[insn.vmem_type.rd] : eew_q[insn.vmem_type.rs1];
+              eew_new_buffer_d = ara_req.eew_vs1;
+              vs_buffer_d      = is_vstore ? insn.vmem_type.rd : insn.varith_type.rs1;
+            end
+            default:;
+          endcase
+        end
       end
 
       // Reshuffle if at least one of the three registers needs a reshuffle
@@ -3703,6 +3704,8 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
 
         // Reshuffle
         state_d = RESHUFFLE;
+      end else begin
+        segment_seq_active = is_segment_mem_op && !segment_needs_reshuffle;
       end
     end
 

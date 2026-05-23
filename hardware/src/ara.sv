@@ -312,6 +312,7 @@ module ara import ara_pkg::*; #(
     .addrgen_exception_i   (addrgen_exception        ),
     .addrgen_exception_vstart_i(addrgen_exception_vstart),
     .addrgen_fof_exception_i(addrgen_fof_exception),
+    .store_complete_i      (store_complete           ),
     .lsu_current_burst_exception_i(lsu_current_burst_exception)
   );
 
