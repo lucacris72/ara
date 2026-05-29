@@ -41,66 +41,69 @@ module segment_sequencer import ara_pkg::*; import rvv_pkg::*; #(
 
   if (SegSupport == SegSupportEnable) begin : gen_segment_support
 
-    logic ara_resp_valid_d, ara_resp_valid_q;
     ara_resp_t ara_resp_d, ara_resp_q;
+    ara_req_t segment_req_d, segment_req_q;
     logic is_vload_d, is_vload_q;
-    logic [$bits(ara_req_i.vstart):0] next_vstart_cnt;
+    logic [2:0] field_cnt_d, field_cnt_q;
     logic [2:0] nf_d, nf_q;
 
-    typedef enum logic [1:0] {
+    typedef enum logic [2:0] {
       IDLE,
       SEGMENT_MICRO_OPS,
+      SEGMENT_MICRO_OPS_WAIT_RESP,
       SEGMENT_MICRO_OPS_WAIT_END,
       SEGMENT_MICRO_OPS_END
     } state_e;
     state_e state_d, state_q;
 
-    // Track the elements within each segment
-    logic new_seg_mem_op;
-    logic segment_cnt_en, segment_cnt_clear;
-    logic [$bits(ara_req_i.nf)-1:0] segment_cnt_q;
+    function automatic logic [4:0] field_vreg_offset(logic [2:0] field, vlmul_e emul);
+      logic [4:0] lmul_stride;
+      begin
+        unique case (emul)
+          LMUL_2:  lmul_stride = 5'd2;
+          LMUL_4:  lmul_stride = 5'd4;
+          LMUL_8:  lmul_stride = 5'd8;
+          default: lmul_stride = 5'd1;
+        endcase
+        field_vreg_offset = field * lmul_stride;
+      end
+    endfunction
 
-    counter #(
-      .WIDTH($bits(ara_req_i.nf)),
-      .STICKY_OVERFLOW(1'b0)
-    ) i_segment_cnt (
-      .clk_i,
-      .rst_ni,
-      .clear_i(segment_cnt_clear),
-      .en_i(segment_cnt_en),
-      .load_i(1'b0),
-      .down_i(1'b0),
-      .d_i('0),
-      .q_o(segment_cnt_q),
-      .overflow_o( /* Unused */ )
+    function automatic elen_t field_byte_offset(logic [2:0] field, vew_e eew);
+      field_byte_offset = elen_t'(field) << eew;
+    endfunction
+
+    function automatic elen_t segment_stride(logic [2:0] nf, vew_e eew);
+      segment_stride = (elen_t'(nf) + elen_t'(1)) << eew;
+    endfunction
+
+    function automatic ara_req_t segment_micro_req(
+      ara_req_t req,
+      logic [2:0] field,
+      logic is_vload
     );
-    assign segment_cnt_clear = (state_q == SEGMENT_MICRO_OPS_END)
-                             | ((state_q != IDLE) & segment_cnt_en & (segment_cnt_q == nf_q));
+      ara_req_t micro_req;
+      logic [4:0] vreg_offset;
+      vew_e eew;
+      begin
+        micro_req = req;
+        vreg_offset = field_vreg_offset(field, req.emul);
+        eew = is_vload ? req.vtype.vsew : req.eew_vs1;
 
-    // Track the number of segments
-    logic vstart_cnt_en, vstart_cnt_clear;
-    logic [$bits(ara_req_i.vstart)-1:0] vstart_cnt_q;
+        micro_req.nf        = '0;
+        micro_req.token     = req.token ^ field[0];
+        micro_req.vs1       = req.vs1 + vreg_offset;
+        micro_req.vd        = req.vd  + vreg_offset;
+        micro_req.scalar_op = req.scalar_op + field_byte_offset(field, eew);
 
-    counter #(
-      .WIDTH($bits(ara_req_i.vstart)),
-      .STICKY_OVERFLOW(1'b0)
-    ) i_vstart_cnt (
-      .clk_i,
-      .rst_ni,
-      .clear_i( vstart_cnt_clear ),
-      .en_i(vstart_cnt_en),
-      .load_i(new_seg_mem_op),
-      .down_i(1'b0),
-      .d_i(ara_req_i.vstart),
-      .q_o(vstart_cnt_q),
-      .overflow_o( /* Unused */ )
-    );
-    // Change destination vector index when all the fields of the segment have been processed
-    assign vstart_cnt_en = segment_cnt_en & (segment_cnt_q == nf_q);
-    assign vstart_cnt_clear = (state_q == SEGMENT_MICRO_OPS_END);
+        if (req.op == VLE || req.op == VSE) begin
+          micro_req.op     = is_vload ? VLSE : VSSE;
+          micro_req.stride = segment_stride(req.nf, eew);
+        end
 
-    // Next vstart count
-    assign next_vstart_cnt = vstart_cnt_q + 1;
+        return micro_req;
+      end
+    endfunction
 
     always_comb begin
       state_d = state_q;
@@ -115,77 +118,64 @@ module segment_sequencer import ara_pkg::*; import rvv_pkg::*; #(
       store_complete_o = 1'b0;
 
       ara_resp_d       = ara_resp_q;
-      ara_resp_valid_d = ara_resp_valid_q;
+      segment_req_d    = segment_req_q;
       is_vload_d       = is_vload_q;
+      field_cnt_d      = field_cnt_q;
       nf_d             = nf_q;
 
       seg_mem_op_end_o = 1'b0;
 
-      // Don't count up by default
-      new_seg_mem_op = 1'b0;
-      segment_cnt_en = 1'b0;
-
-      // Low-perf Moore's FSM
+      // Field-wise segment sequencer. Unit-stride segment memory ops are
+      // decomposed into one strided vector memory operation per field.
       unique case (state_q)
         IDLE: begin
           // Pass-through
           load_complete_o  = load_complete_i;
           store_complete_o = store_complete_i;
-          // Be ready to sample the next nf
-          nf_d = ara_req_i.nf;
-          is_vload_d = is_vload_i;
           // Send a first micro operation upon valid segment mem op
           if (is_segment_mem_op_i && !illegal_insn_i) begin
-            // If we are here, the backend is able to accept the request
-            // Set-up sequencing
-            new_seg_mem_op = 1'b1;
-            // Set up the first micro operation
-            ara_req_o.vl = 1;
-            // Pass to the next field if the previous micro op finished
-            segment_cnt_en = 1'b1;
-            // Start sequencing
-            state_d    = SEGMENT_MICRO_OPS;
+            ara_req_o = segment_micro_req(ara_req_i, 3'd0, is_vload_i);
+
+            // Don't answer CVA6 yet
+            ara_resp_valid_o = 1'b0;
+
+            if (ara_req_valid_i && ara_req_ready_i) begin
+              segment_req_d = ara_req_i;
+              is_vload_d    = is_vload_i;
+              field_cnt_d   = 3'd0;
+              nf_d          = ara_req_i.nf;
+              state_d       = SEGMENT_MICRO_OPS_WAIT_RESP;
+            end
           end
         end
         SEGMENT_MICRO_OPS: begin
-          // Manipulate the memory micro request in advance
-          ara_req_o.vl        = next_vstart_cnt;
-          ara_req_o.vstart    = vstart_cnt_q;
-          ara_req_o.vs1       = ara_req_i.vs1 + segment_cnt_q;
-          ara_req_o.vd        = ara_req_i.vd  + segment_cnt_q;
-
-          ara_req_o.scalar_op = is_vload_q           // todo: relax timing here
-                              ? ara_req_i.scalar_op + (segment_cnt_q << ara_req_i.vtype.vsew)
-                              : ara_req_i.scalar_op + (segment_cnt_q << ara_req_i.eew_vs1);
-          // If segment unit-stride, the segments are actually separated by (#field << eew) bytes
-          if (ara_req_i.op == VLE || ara_req_i.op == VSE) begin
-            ara_req_o.op = is_vload_q
-                         ? VLSE
-                         : VSSE;
-            ara_req_o.stride = is_vload_q
-                             ? (ara_req_i.nf + 1) << ara_req_i.vtype.vsew
-                             : (ara_req_i.nf + 1) << ara_req_i.eew_vs1;
-          end
+          ara_req_o       = segment_micro_req(segment_req_q, field_cnt_q, is_vload_q);
+          ara_req_valid_o = 1'b1;
 
           // Don't answer CVA6 yet
           ara_resp_valid_o = 1'b0;
 
-          // Pass to the next field if the previous micro op finished
-          if (ara_req_valid_i && ara_req_ready_i) begin
-            segment_cnt_en = 1'b1;
+          if (ara_req_ready_i) begin
+            state_d = SEGMENT_MICRO_OPS_WAIT_RESP;
           end
+        end
+        SEGMENT_MICRO_OPS_WAIT_RESP: begin
+          // Stop injecting until the current field has been acknowledged.
+          ara_req_valid_o  = 1'b0;
+          ara_resp_valid_o = 1'b0;
 
-          // Wait for an answer from Ara's backend
           if (ara_resp_valid_i) begin            // If exception, stop the execution
+            ara_resp_d = ara_resp_i;
+
             if (ara_resp_i.exception.valid) begin
+              state_d = SEGMENT_MICRO_OPS_WAIT_END;
             // If no exception, continue with the micro ops
             end else begin
-              // If over - stop in the next cycle
-              if (segment_cnt_clear && (next_vstart_cnt == ara_req_i.vl)) begin
-                // Sample the last answer
-                ara_resp_d       = ara_resp_i;
-                is_vload_d       = is_vload_i;
+              if (field_cnt_q == nf_q) begin
                 state_d = SEGMENT_MICRO_OPS_WAIT_END;
+              end else begin
+                field_cnt_d = field_cnt_q + 3'd1;
+                state_d     = SEGMENT_MICRO_OPS;
               end
             end
           end
@@ -217,12 +207,15 @@ module segment_sequencer import ara_pkg::*; import rvv_pkg::*; #(
         state_q          <= IDLE;
         nf_q             <= '0;
         is_vload_q       <= 1'b0;
+        field_cnt_q      <= '0;
+        segment_req_q    <= '0;
         ara_resp_q       <= '0;
-        ara_resp_valid_q <= '0;
       end else begin
         state_q          <= state_d;
         nf_q             <= nf_d;
         is_vload_q       <= is_vload_d;
+        field_cnt_q      <= field_cnt_d;
+        segment_req_q    <= segment_req_d;
         ara_resp_q       <= ara_resp_d;
       end
     end

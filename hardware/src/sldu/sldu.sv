@@ -642,7 +642,7 @@ module sldu import ara_pkg::*; import rvv_pkg::*; #(
               // Copy the scalar operand to the last word
               automatic int out_seq_byte = issue_cnt_q;
               automatic int out_byte = shuffle_index(out_seq_byte, NrLanes, vinsn_issue_q.vtype.vsew);
-              automatic int tgt_lane = out_byte[3 +: $clog2(NrLanes)];
+              automatic int tgt_lane = (NrLanes == 1) ? 0 : out_byte[3 +: idx_width(NrLanes)];
               automatic int tgt_lane_offset = out_byte[2:0];
 
               unique case (vinsn_issue_q.vtype.vsew)

@@ -677,12 +677,12 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
 
               // Find the number of extra elements to ask, related to the stride
               unique case (pe_req.eew_vs2)
-                EW8 : extra_stride = pe_req.stride[$clog2(8*NrLanes)-1:0];
-                EW16: extra_stride = {1'b0, pe_req.stride[$clog2(4*NrLanes)-1:0]};
-                EW32: extra_stride = {2'b0, pe_req.stride[$clog2(2*NrLanes)-1:0]};
-                EW64: extra_stride = {3'b0, pe_req.stride[$clog2(1*NrLanes)-1:0]};
+                EW8 : extra_stride = pe_req.stride[idx_width(8*NrLanes)-1:0];
+                EW16: extra_stride = {1'b0, pe_req.stride[idx_width(4*NrLanes)-1:0]};
+                EW32: extra_stride = {2'b0, pe_req.stride[idx_width(2*NrLanes)-1:0]};
+                EW64: extra_stride = (NrLanes == 1) ? '0 : pe_req.stride[idx_width(NrLanes)-1:0];
                 default:
-                  extra_stride = {3'b0, pe_req.stride[$clog2(1*NrLanes)-1:0]};
+                  extra_stride = (NrLanes == 1) ? '0 : pe_req.stride[idx_width(NrLanes)-1:0];
               endcase
 
               // Find the total number of elements to be asked

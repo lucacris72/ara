@@ -173,7 +173,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
   vlen_t                            addrgen_exception_vstart_d;
 
   // Pointer to point to the correct
-  logic [$clog2(NrLanes)-1:0] word_lane_ptr_d, word_lane_ptr_q;
+  logic [idx_width(NrLanes)-1:0] word_lane_ptr_d, word_lane_ptr_q;
   logic [$clog2(DataWidthB)-1:0] elm_ptr_d, elm_ptr_q;
   logic [$clog2(DataWidthB)-1:0] last_elm_subw_d, last_elm_subw_q;
   vlen_t                              idx_op_cnt_d, idx_op_cnt_q;
@@ -316,22 +316,22 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
               case (pe_req_i.eew_vs2)
                 EW8: begin
                   last_elm_subw_d = 7;
-                  word_lane_ptr_d = pe_req_i.vstart[Log2VRFWordWidthB-1:Log2LaneWordWidthB];
+                  word_lane_ptr_d = (pe_req_i.vstart >> Log2LaneWordWidthB) & vlen_t'(NrLanes - 1);
                   elm_ptr_d       = pe_req_i.vstart[Log2LaneWordWidthB-1:0];
                 end
                 EW16: begin
                   last_elm_subw_d = 3;
-                  word_lane_ptr_d = pe_req_i.vstart[Log2VRFWordWidthH-1:Log2LaneWordWidthH];
+                  word_lane_ptr_d = (pe_req_i.vstart >> Log2LaneWordWidthH) & vlen_t'(NrLanes - 1);
                   elm_ptr_d       = pe_req_i.vstart[Log2LaneWordWidthH-1:0];
                 end
                 EW32: begin
                   last_elm_subw_d = 1;
-                  word_lane_ptr_d = pe_req_i.vstart[Log2VRFWordWidthS-1:Log2LaneWordWidthS];
+                  word_lane_ptr_d = (pe_req_i.vstart >> Log2LaneWordWidthS) & vlen_t'(NrLanes - 1);
                   elm_ptr_d       = pe_req_i.vstart[Log2LaneWordWidthS-1:0];
                 end
                 default: begin // EW64
                   last_elm_subw_d = 0;
-                  word_lane_ptr_d = pe_req_i.vstart[Log2VRFWordWidthD-1:0];
+                  word_lane_ptr_d = (pe_req_i.vstart >> Log2LaneWordWidthD) & vlen_t'(NrLanes - 1);
                   elm_ptr_d       = 0;
                 end
               endcase
