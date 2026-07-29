@@ -11,6 +11,7 @@
 module vlsu import ara_pkg::*; import rvv_pkg::*; #(
     parameter  int  unsigned NrLanes     = 0,
     parameter  int  unsigned VLEN        = 0,
+    parameter  int  unsigned AddrgenQueueDepth = VaddrgenInsnQueueDepth,
     parameter  type          vaddr_t     = logic,  // Type used to address vector register file elements
     parameter  type          pe_req_t    = logic,
     parameter  type          pe_resp_t   = logic,
@@ -153,16 +154,17 @@ module vlsu import ara_pkg::*; import rvv_pkg::*; #(
   logic             stu_axi_addrgen_req_ready;
 
   addrgen #(
-    .NrLanes     (NrLanes     ),
-    .VLEN        (VLEN        ),
-    .AxiDataWidth(AxiDataWidth),
-    .AxiAddrWidth(AxiAddrWidth),
-    .axi_ar_t    (axi_ar_t    ),
-    .axi_aw_t    (axi_aw_t    ),
-    .pe_req_t    (pe_req_t    ),
-    .pe_resp_t   (pe_resp_t   ),
-    .CVA6Cfg     (CVA6Cfg     ),
-    .exception_t (exception_t )
+    .NrLanes          (NrLanes          ),
+    .VLEN             (VLEN             ),
+    .AddrgenQueueDepth(AddrgenQueueDepth),
+    .AxiDataWidth     (AxiDataWidth     ),
+    .AxiAddrWidth     (AxiAddrWidth     ),
+    .axi_ar_t         (axi_ar_t         ),
+    .axi_aw_t         (axi_aw_t         ),
+    .pe_req_t         (pe_req_t         ),
+    .pe_resp_t        (pe_resp_t        ),
+    .CVA6Cfg          (CVA6Cfg          ),
+    .exception_t      (exception_t      )
   ) i_addrgen (
     .clk_i                      (clk_i                      ),
     .rst_ni                     (rst_ni                     ),

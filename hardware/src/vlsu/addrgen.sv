@@ -10,6 +10,7 @@
 module addrgen import ara_pkg::*; import rvv_pkg::*; #(
     parameter int  unsigned NrLanes      = 0,
     parameter int  unsigned VLEN         = 0,
+    parameter int  unsigned AddrgenQueueDepth = VaddrgenInsnQueueDepth,
     // AXI Interface parameters
     parameter int  unsigned AxiDataWidth = 0,
     parameter int  unsigned AxiAddrWidth = 0,
@@ -142,7 +143,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
   assign axi_addrgen_queue_pop = ldu_axi_addrgen_req_ready_i | stu_axi_addrgen_req_ready_i;
 
   fifo_v3 #(
-    .DEPTH(VaddrgenInsnQueueDepth),
+    .DEPTH(AddrgenQueueDepth),
     .dtype(addrgen_axi_req_t     )
   ) i_addrgen_req_queue (
     .clk_i     (clk_i                                                    ),

@@ -246,6 +246,8 @@ module ara_system import axi_pkg::*; import ara_pkg::*; #(
     .axi_req_t         (ara_axi_req_t     ),
     .axi_resp_t        (ara_axi_resp_t    )
   ) i_ara (
+    .ara_idle_o(),
+    .ara_instr_profile_o(),
     .clk_i           (clk_i         ),
     .rst_ni          (rst_ni        ),
     .scan_enable_i   (scan_enable_i ),

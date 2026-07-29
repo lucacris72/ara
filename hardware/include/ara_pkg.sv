@@ -366,6 +366,50 @@ typedef struct packed {
     VFU_Alu, VFU_MFpu, VFU_SlideUnit, VFU_MaskUnit, VFU_LoadUnit, VFU_StoreUnit, VFU_None
   } vfu_e;
 
+  typedef enum logic [1:0] {
+    AraProfileCompute,
+    AraProfileLoad,
+    AraProfileStore,
+    AraProfileOther
+  } ara_profile_class_e;
+
+  // Cumulative issue-to-completion statistics for logical RVV instructions.
+  // Memory instructions are counted independently of their AXI decomposition.
+  typedef struct packed {
+    logic [63:0] cycle_count;
+
+    logic [31:0] compute_count;
+    logic [63:0] compute_latency_sum;
+    logic [63:0] compute_vl_sum;
+    logic [63:0] compute_lane_work_sum;
+    logic [63:0] compute_busy_cycles;
+    logic [31:0] compute_latency_max;
+
+    logic [31:0] load_count;
+    logic [63:0] load_latency_sum;
+    logic [63:0] load_vl_sum;
+    logic [63:0] load_lane_work_sum;
+    logic [63:0] load_busy_cycles;
+    logic [31:0] load_latency_max;
+
+    logic [31:0] store_count;
+    logic [63:0] store_latency_sum;
+    logic [63:0] store_vl_sum;
+    logic [63:0] store_lane_work_sum;
+    logic [63:0] store_busy_cycles;
+    logic [31:0] store_latency_max;
+
+    logic [31:0] other_count;
+    logic [3:0]  inflight;
+    logic [3:0]  inflight_max;
+    ara_profile_class_e last_class;
+    logic [31:0] last_latency;
+    logic [15:0] last_vl;
+    logic [3:0]  issue_events;
+    logic [3:0]  retire_events;
+    logic [3:0]  error_flags;
+  } ara_instr_profile_t;
+
   // Internally, each lane is treated as a processing element, between indexes
   // 0 and NrLanes-1. Besides such PEs, functional units that act at a global
   // scale also are with index given by NrLanes plus the following offset.

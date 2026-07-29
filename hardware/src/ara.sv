@@ -10,6 +10,7 @@ module ara import ara_pkg::*; #(
     // RVV Parameters
     parameter  int           unsigned NrLanes      = 0,                          // Number of parallel vector lanes.
     parameter  int           unsigned VLEN         = 0,                          // VLEN [bit]
+    parameter  int           unsigned AddrgenQueueDepth = VaddrgenInsnQueueDepth,
     parameter  int           unsigned OSSupport    = 1,
     // Support for floating-point data types
     parameter  fpu_support_e          FPUSupport   = FPUSupportHalfSingleDouble,
@@ -55,6 +56,7 @@ module ara import ara_pkg::*; #(
     output logic              scan_data_o,
     // Idle signal for external stall control (e.g. Snitch wrapper)
     output logic              ara_idle_o,
+    output ara_instr_profile_t ara_instr_profile_o,
 
     // Interface with Ariane
     input  cva6_to_acc_t      acc_req_i,
@@ -315,6 +317,21 @@ module ara import ara_pkg::*; #(
     .lsu_current_burst_exception_i(lsu_current_burst_exception)
   );
 
+  ara_instruction_profiler #(
+    .NrLanes(NrLanes),
+    .VLEN   (VLEN)
+  ) i_instruction_profiler (
+    .clk_i            (clk_i),
+    .rst_ni           (rst_ni),
+    .vinsn_running_i  (pe_vinsn_running),
+    .pe_req_valid_i   (pe_req_valid),
+    .pe_req_id_i      (pe_req.id),
+    .pe_req_vfu_i     (pe_req.vfu),
+    .pe_req_vl_i      (pe_req.vl),
+    .pe_req_vstart_i  (pe_req.vstart),
+    .profile_o        (ara_instr_profile_o)
+  );
+
   // Scalar move support
   always_comb begin
     masku_operand_ready_lane = masku_operand_ready_masku;
@@ -497,22 +514,23 @@ module ara import ara_pkg::*; #(
   `FF(acc_mmu_en_q, acc_mmu_en, '0, clk_i, rst_ni);
 
   vlsu #(
-    .NrLanes     (NrLanes     ),
-    .VLEN        (VLEN        ),
-    .AxiDataWidth(AxiDataWidth),
-    .AxiAddrWidth(AxiAddrWidth),
-    .axi_ar_t    (axi_ar_t    ),
-    .axi_r_t     (axi_r_t     ),
-    .axi_aw_t    (axi_aw_t    ),
-    .axi_w_t     (axi_w_t     ),
-    .axi_b_t     (axi_b_t     ),
-    .axi_req_t   (axi_req_t   ),
-    .axi_resp_t  (axi_resp_t  ),
-    .vaddr_t     (vaddr_t     ),
-    .pe_req_t    (pe_req_t    ),
-    .pe_resp_t   (pe_resp_t   ),
-    .CVA6Cfg     (CVA6Cfg     ),
-    .exception_t (exception_t )
+    .NrLanes          (NrLanes          ),
+    .VLEN             (VLEN             ),
+    .AddrgenQueueDepth(AddrgenQueueDepth),
+    .AxiDataWidth     (AxiDataWidth     ),
+    .AxiAddrWidth     (AxiAddrWidth     ),
+    .axi_ar_t         (axi_ar_t         ),
+    .axi_r_t          (axi_r_t          ),
+    .axi_aw_t         (axi_aw_t         ),
+    .axi_w_t          (axi_w_t          ),
+    .axi_b_t          (axi_b_t          ),
+    .axi_req_t        (axi_req_t        ),
+    .axi_resp_t       (axi_resp_t       ),
+    .vaddr_t          (vaddr_t          ),
+    .pe_req_t         (pe_req_t         ),
+    .pe_resp_t        (pe_resp_t        ),
+    .CVA6Cfg          (CVA6Cfg          ),
+    .exception_t      (exception_t      )
   ) i_vlsu (
     .clk_i                      (clk_i                                                 ),
     .rst_ni                     (rst_ni                                                ),
