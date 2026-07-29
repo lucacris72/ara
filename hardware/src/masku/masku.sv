@@ -221,7 +221,11 @@ module masku import ara_pkg::*; import rvv_pkg::*; #(
   logic  [$clog2(VLEN)-1:0]              vfirst_count_d, vfirst_count_q;
   logic                                  vfirst_empty;
   // counter to keep track of how many slices of the vcpop_operand have been processed
+  logic [VcpopParallelism-1:0]                vcpop_slice_raw;
+  logic [VcpopParallelism-1:0]                vcpop_slice_mask;
   logic [VcpopParallelism-1:0]                    vcpop_slice;
+  logic [VfirstParallelism-1:0]              vfirst_slice_raw;
+  logic [VfirstParallelism-1:0]              vfirst_slice_mask;
   logic [VfirstParallelism-1:0]                  vfirst_slice;
 
   // vmsbf, vmsif, vmsof, viota, vid, vcpop, vfirst variables
@@ -635,8 +639,26 @@ module masku import ara_pkg::*; import rvv_pkg::*; #(
   elen_t [NrLanes-1:0] alu_result;
 
   // assign operand slices to be processed by popcount and lzc
-  assign vcpop_slice  = vcpop_operand[(in_ready_cnt_q[idx_width(N_SLICES_CPOP)-1:0] * VcpopParallelism) +: VcpopParallelism];
-  assign vfirst_slice = vcpop_operand[(in_ready_cnt_q[idx_width(N_SLICES_VFIRST)-1:0] * VfirstParallelism) +: VfirstParallelism];
+  assign vcpop_slice_raw  = vcpop_operand[(in_ready_cnt_q[idx_width(N_SLICES_CPOP)-1:0] * VcpopParallelism) +: VcpopParallelism];
+  assign vfirst_slice_raw = vcpop_operand[(in_ready_cnt_q[idx_width(N_SLICES_VFIRST)-1:0] * VfirstParallelism) +: VfirstParallelism];
+
+  always_comb begin
+    vcpop_slice_mask  = '0;
+    vfirst_slice_mask = '0;
+    for (int unsigned i = 0; i < VcpopParallelism; i++) begin
+      if (vlen_t'(i) < issue_cnt_q) begin
+        vcpop_slice_mask[i] = 1'b1;
+      end
+    end
+    for (int unsigned i = 0; i < VfirstParallelism; i++) begin
+      if (vlen_t'(i) < issue_cnt_q) begin
+        vfirst_slice_mask[i] = 1'b1;
+      end
+    end
+  end
+
+  assign vcpop_slice  = vcpop_slice_raw & vcpop_slice_mask;
+  assign vfirst_slice = vfirst_slice_raw & vfirst_slice_mask;
 
   // Population count for vcpop.m instruction
   popcount #(

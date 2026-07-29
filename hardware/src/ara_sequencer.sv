@@ -464,7 +464,11 @@ module ara_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::i
               use_vs2       : ara_req_i.use_vs2,
               conversion_vs2: ara_req_i.conversion_vs2,
               eew_vs2       : ara_req_i.eew_vs2,
-              use_vd_op     : ara_req_i.use_vd_op,
+              // Unmasked mask-producing compares do not need the old destination value:
+              // mask tails are agnostic and there are no inactive body elements.
+              // Avoid fetching vd as an operand, which can collide with a source when
+              // compilers emit legal patterns such as vmsne.vv v8, v9, v8.
+              use_vd_op     : ara_req_i.use_vd_op && !(ara_req_i.vm && ara_req_i.op inside {[VMFEQ:VMSGT]}),
               eew_vd_op     : ara_req_i.eew_vd_op,
               scalar_op     : ara_req_i.scalar_op,
               use_scalar_op : ara_req_i.use_scalar_op,
